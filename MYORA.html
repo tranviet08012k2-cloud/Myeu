@@ -124,7 +124,18 @@ select.field{width:auto;font-size:14px;padding:6px 8px}
 @media(prefers-reduced-motion:no-preference){.sheet{animation:up .2s ease-out}@keyframes up{from{transform:translateY(40px)}}}
 </style>
 
-<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><link rel="icon" href="icon-192.png"><meta name="theme-color" content="#111111"><script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});</script></head>
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><link rel="icon" href="icon-192.png"><meta name="theme-color" content="#111111"><script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});</script><script>window.myoraAI=()=>{let c;try{c=JSON.parse(localStorage.getItem("myora_ai"))}catch{}
+if(!c?.url||!c?.pass)return null;
+const f=async(p,o={})=>{const messages=typeof p==="string"?[{role:"user",content:p}]:p;
+let r,d;try{r=await fetch(c.url,{method:"POST",signal:o.signal,headers:{"content-type":"application/json","x-pass":c.pass},body:JSON.stringify({messages})});d=await r.json()}
+catch(e){throw{code:o.signal?.aborted?"cancelled":"network"}}
+if(!r.ok)throw{code:"http",text:"AI lỗi: "+(d.error||r.status)};o.onText?.({text:d.text});return{text:d.text}};
+f.limits=async()=>({});f.json=async(p,o)=>JSON.parse((await f(p,o)).text.replace(/^[^{\[]*|[^}\]]*$/g,""));return f};
+window.myoraSetAI=()=>{const url=(prompt("Địa chỉ Worker (https://....workers.dev)")||"").trim();if(!url)return;
+if(!/^https:\/\/[^\s]+$/.test(url))return alert("Địa chỉ phải bắt đầu bằng https://");
+const pass=(prompt("Mật khẩu APP_PASS")||"").trim();if(!pass)return;
+localStorage.setItem("myora_ai",JSON.stringify({url,pass}));location.reload()};
+</script></head>
 <body>
 <div class="app">
   <aside class="side">
@@ -325,7 +336,7 @@ const ls={get(k){try{return JSON.parse(localStorage.getItem(k))}catch{return nul
 let toastTimer;
 function toast(t){const x=$('#toast');x.textContent=t;x.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>x.hidden=true,3500)}
 const caps={};
-const cap=name=>caps[name]||=window.claude?.use?window.claude.use(name).catch(()=>null):Promise.resolve(null);
+const cap=name=>caps[name]||=window.claude?.use?window.claude.use(name).catch(()=>null):Promise.resolve(name==='sample'?window.myoraAI():null);
 
 /* ===== Danh mục sách ===== */
 const CAT=new Map();
@@ -536,7 +547,7 @@ const RENDER={
     <div class="card"><h2>Giọng đọc</h2><div class="row" style="margin-top:12px"><select class="field" id="pvoice" style="max-width:100%" aria-label="Giọng đọc"></select><select class="field" id="prate" aria-label="Tốc độ">${[.75,1,1.25,1.5,2].map(v=>`<option value="${v}" ${v===(data.rate||1)?'selected':''}>${v}×</option>`).join('')}</select><button class="btn soft" data-act="testVoice">🔊 Nghe thử</button></div><p class="muted" id="vhint" style="margin-top:8px"></p></div>
     <div class="card"><h2>Trạng thái</h2><div id="status"></div></div>
     <div class="card"><h2>Sao lưu</h2><p class="muted" style="margin:8px 0">Gói gồm ghi chú, việc, mục tiêu, tiến độ và sách ${esc(nick())} tự thêm. Dùng để chuyển dữ liệu từ bản MYORA cũ sang.</p><div class="row"><button class="btn soft" data-act="exportData">Xuất gói</button><label class="btn line">Nhập từ gói<input type="file" id="impIn" accept=".zip,.json" hidden></label></div></div>
-    <div class="card"><h2>Dùng như một app</h2><p class="muted" style="margin-top:8px">Mở link bằng Chrome (Android) hoặc Safari (iPhone), chọn menu rồi “Thêm vào màn hình chính”. Đọc thành tiếng chạy tốt nhất trong hai trình duyệt này.</p></div>`;
+    <div class="card"><h2>AI cho bản web</h2><p class="muted" style="margin:8px 0">Nhập địa chỉ Worker và mật khẩu một lần trên máy này.</p><button class="btn soft" onclick="myoraSetAI()">Kết nối AI</button></div><div class="card"><h2>Dùng như một app</h2><p class="muted" style="margin-top:8px">Mở link bằng Chrome (Android) hoặc Safari (iPhone), chọn menu rồi “Thêm vào màn hình chính”. Đọc thành tiếng chạy tốt nhất trong hai trình duyệt này.</p></div>`;
     $('#avaIn').onchange=setAvatar;$('#impIn').onchange=importData;
     $('#pvoice').onchange=e=>{data.voice=e.target.value;persist()};$('#prate').onchange=e=>{data.rate=+e.target.value;save()};
     fillVoices();drawStatus();
