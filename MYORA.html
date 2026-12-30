@@ -124,17 +124,74 @@ select.field{width:auto;font-size:14px;padding:6px 8px}
 @media(prefers-reduced-motion:no-preference){.sheet{animation:up .2s ease-out}@keyframes up{from{transform:translateY(40px)}}}
 </style>
 
-<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><link rel="icon" href="icon-192.png"><meta name="theme-color" content="#111111"><script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});</script><script>window.myoraAI=()=>{let c;try{c=JSON.parse(localStorage.getItem("myora_ai"))}catch{}
-if(!c?.url||!c?.pass)return null;
-const f=async(p,o={})=>{const messages=typeof p==="string"?[{role:"user",content:p}]:p;
-let r,d;try{r=await fetch(c.url,{method:"POST",signal:o.signal,headers:{"content-type":"application/json","x-pass":c.pass},body:JSON.stringify({messages})});d=await r.json()}
-catch(e){throw{code:o.signal?.aborted?"cancelled":"network"}}
-if(!r.ok)throw{code:"http",text:"AI lỗi: "+(d.error||r.status)};o.onText?.({text:d.text});return{text:d.text}};
-f.limits=async()=>({});f.json=async(p,o)=>JSON.parse((await f(p,o)).text.replace(/^[^{\[]*|[^}\]]*$/g,""));return f};
-window.myoraSetAI=()=>{const url=(prompt("Địa chỉ Worker (https://....workers.dev)")||"").trim();if(!url)return;
-if(!/^https:\/\/[^\s]+$/.test(url))return alert("Địa chỉ phải bắt đầu bằng https://");
-const pass=(prompt("Mật khẩu APP_PASS")||"").trim();if(!pass)return;
-localStorage.setItem("myora_ai",JSON.stringify({url,pass}));location.reload()};
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><link rel="icon" href="icon-192.png"><meta name="theme-color" content="#111111"><script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});</script><script>
+/* AI: Google Gemini. Khóa API do người dùng tự nhập, chỉ lưu trên máy này, không nằm trong mã nguồn hay gói sao lưu. */
+(()=>{
+const API='https://generativelanguage.googleapis.com/v1beta/models',KEY='myora_gemini';
+const MODELS=['gemini-3.8-flash','gemini-3.6-flash','gemini-3.5-flash-lite','gemini-flash-latest'];
+const getKey=()=>{try{return localStorage.getItem(KEY)||''}catch{return''}};
+const fail=(code,text)=>({code,text});
+async function call(url,key,init,signal){
+  let r,d;
+  try{r=await fetch(url,{...init,signal,headers:{'content-type':'application/json','x-goog-api-key':key}});d=await r.json()}
+  catch{throw signal?.aborted?fail('cancelled'):fail('network','Không kết nối được Gemini. Kiểm tra mạng rồi thử lại.')}
+  if(r.ok)return d;
+  const m=d?.error?.message||'',badKey=r.status===401||r.status===403||/api.?key/i.test(m);
+  const e=fail('http',badKey?'Khóa Gemini không dùng được. Vào mục Cá nhân để nhập lại.':r.status===429?'Đã hết lượt Gemini miễn phí lúc này. Thử lại sau.':'Gemini lỗi '+r.status+(m?': '+m.slice(0,200):''));
+  e.retry=!badKey&&[404,429,500,503].includes(r.status);throw e;
+}
+window.myoraAI=()=>{
+  const key=getKey();if(!key)return null;
+  async function run(input,o={},json){
+    const contents=[];
+    for(const m of typeof input==='string'?[{role:'user',content:input}]:input){
+      const role=m.role==='user'?'user':'model',last=contents[contents.length-1];
+      if(last?.role===role)last.parts.push({text:m.content});else contents.push({role,parts:[{text:m.content}]});
+    }
+    const body={contents};
+    if(o.tools?.length)body.tools=[{functionDeclarations:o.tools.map(t=>({name:t.name,description:t.description,parameters:t.inputSchema}))}];
+    if(json)body.generationConfig={responseMimeType:'application/json'};
+    let models=MODELS,said='';
+    for(let round=0;round<5;round++){
+      let d,err;
+      for(const model of models){
+        try{d=await call(API+'/'+model+':generateContent',key,{method:'POST',body:JSON.stringify(body)},o.signal);models=[model];break}
+        catch(e){err=e;if(!e.retry)throw e}
+      }
+      if(!d)throw err;
+      const content=d.candidates?.[0]?.content,parts=content?.parts||[];
+      said+=parts.filter(p=>p.text&&!p.thought).map(p=>p.text).join('');
+      const calls=parts.filter(p=>p.functionCall);
+      if(!calls.length)break;
+      const results=[];
+      for(const{functionCall:c}of calls){
+        let result;
+        try{result=String(await o.tools.find(t=>t.name===c.name).execute(c.args||{}))}catch{result='Không thực hiện được'}
+        results.push({functionResponse:{...(c.id?{id:c.id}:{}),name:c.name,response:{result}}});
+      }
+      contents.push(content,{role:'user',parts:results});
+    }
+    if(!said)throw fail('refused','AI không trả lời được yêu cầu này.');
+    o.onText?.({text:said});return{text:said};
+  }
+  const f=(p,o)=>run(p,o);
+  f.limits=async()=>({tools:true});
+  f.json=async(p,o)=>JSON.parse((await run(p,o,true)).text.replace(/^[^{\[]*|[^}\]]*$/g,''));
+  return f;
+};
+window.myoraSetAI=async btn=>{
+  const input=document.getElementById('gkey'),key=input.value.trim();
+  if(!key)return alert('Dán khóa API Gemini vào ô trước.');
+  btn.disabled=true;btn.textContent='Đang kiểm tra…';
+  try{await call(API+'?pageSize=1',key,{});localStorage.setItem(KEY,key);localStorage.removeItem('myora_ai');location.reload()}
+  catch(e){alert(e.text||'Không kiểm tra được khóa.');btn.disabled=false;btn.textContent='Kết nối AI'}
+};
+window.myoraClearAI=()=>{if(confirm('Xóa khóa Gemini khỏi máy này?')){localStorage.removeItem(KEY);location.reload()}};
+window.myoraAICard=()=>window.claude?'':'<div class="card"><h2>AI Gemini</h2>'+(getKey()
+  ?'<p class="muted" style="margin:8px 0">Đã kết nối trên máy này. AI tự hoạt động mỗi khi mở app.</p><button class="btn line" onclick="myoraClearAI()">Xóa khóa</button>'
+  :'<p class="muted" style="margin:8px 0">Lấy khóa miễn phí tại <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>, dán vào đây một lần là xong.</p><input class="field" id="gkey" type="password" autocomplete="off" placeholder="Khóa API Gemini" aria-label="Khóa API Gemini"><button class="btn" style="margin-top:10px" onclick="myoraSetAI(this)">Kết nối AI</button>')
+  +'<p class="muted" style="margin-top:8px">Khi hỏi AI, câu hỏi, ghi chú gần đây và việc cần làm được gửi đến Google. Gói miễn phí có thể được Google dùng để cải thiện dịch vụ.</p></div>';
+})();
 </script></head>
 <body>
 <div class="app">
@@ -547,7 +604,7 @@ const RENDER={
     <div class="card"><h2>Giọng đọc</h2><div class="row" style="margin-top:12px"><select class="field" id="pvoice" style="max-width:100%" aria-label="Giọng đọc"></select><select class="field" id="prate" aria-label="Tốc độ">${[.75,1,1.25,1.5,2].map(v=>`<option value="${v}" ${v===(data.rate||1)?'selected':''}>${v}×</option>`).join('')}</select><button class="btn soft" data-act="testVoice">🔊 Nghe thử</button></div><p class="muted" id="vhint" style="margin-top:8px"></p></div>
     <div class="card"><h2>Trạng thái</h2><div id="status"></div></div>
     <div class="card"><h2>Sao lưu</h2><p class="muted" style="margin:8px 0">Gói gồm ghi chú, việc, mục tiêu, tiến độ và sách ${esc(nick())} tự thêm. Dùng để chuyển dữ liệu từ bản MYORA cũ sang.</p><div class="row"><button class="btn soft" data-act="exportData">Xuất gói</button><label class="btn line">Nhập từ gói<input type="file" id="impIn" accept=".zip,.json" hidden></label></div></div>
-    <div class="card"><h2>AI cho bản web</h2><p class="muted" style="margin:8px 0">Nhập địa chỉ Worker và mật khẩu một lần trên máy này.</p><button class="btn soft" onclick="myoraSetAI()">Kết nối AI</button></div><div class="card"><h2>Dùng như một app</h2><p class="muted" style="margin-top:8px">Mở link bằng Chrome (Android) hoặc Safari (iPhone), chọn menu rồi “Thêm vào màn hình chính”. Đọc thành tiếng chạy tốt nhất trong hai trình duyệt này.</p></div>`;
+    ${window.myoraAICard()}<div class="card"><h2>Dùng như một app</h2><p class="muted" style="margin-top:8px">Mở link bằng Chrome (Android) hoặc Safari (iPhone), chọn menu rồi “Thêm vào màn hình chính”. Đọc thành tiếng chạy tốt nhất trong hai trình duyệt này.</p></div>`;
     $('#avaIn').onchange=setAvatar;$('#impIn').onchange=importData;
     $('#pvoice').onchange=e=>{data.voice=e.target.value;persist()};$('#prate').onchange=e=>{data.rate=+e.target.value;save()};
     fillVoices();drawStatus();
@@ -604,8 +661,8 @@ function openSheet(id){
 
 /* ===== AI ===== */
 const AI_ERR={not_granted:'App chưa được cho phép dùng AI. Tải lại trang rồi chọn Cho phép.',rate_limited:'Đã hỏi quá nhiều hoặc hết lượt dùng Claude. Thử lại sau.',session_expired:'Phiên đăng nhập hết hạn, hãy đăng nhập lại claude.ai.',sampling_disabled:'Tài khoản này chưa dùng được AI.',refused:'AI không trả lời được yêu cầu này.'};
-const aiError=e=>AI_ERR[e?.code]||'AI chưa trả lời được. Bấm gửi lại sau ít phút.';
-const NO_AI='AI chỉ chạy khi mở app trên claude.ai bằng tài khoản đã đăng nhập.';
+const aiError=e=>e?.code!=='cancelled'&&e?.text&&!window.claude?e.text:AI_ERR[e?.code]||'AI chưa trả lời được. Bấm gửi lại sau ít phút.';
+const NO_AI=window.claude?'AI chỉ chạy khi mở app trên claude.ai bằng tài khoản đã đăng nhập.':'Chưa kết nối AI. Vào mục Cá nhân, dán khóa Gemini một lần.';
 async function runAI(prompt,out,signal){
   out.textContent='Đang nghĩ…';const sample=await cap('sample');
   if(!sample){out.textContent=NO_AI;return''}
@@ -687,8 +744,16 @@ const L={on:false,playing:false,k:0,parts:[],token:0,empty:0,lock:null,u:null,un
 const split=t=>(t.replace(/([^\n])\n(?!\n)/g,'$1 ').match(/[^.!?…\n]+[.!?…]*[ \t]*|[.!?…\n \t]+/g)||[]).flatMap(s=>s.match(/[\s\S]{1,200}(?:\s|$)|[\s\S]{1,200}/g));
 const NO_TTS='Trình duyệt này không đọc thành tiếng được. Hãy mở app bằng Chrome hoặc Safari.';
 const unlock=()=>synth?.speak(new SpeechSynthesisUtterance(' '));
+const viVoices=()=>(synth?.getVoices()||[]).filter(v=>/^vi/i.test(v.lang));
+const VI_HELP='<p><b>Android:</b> Cài đặt → tìm “Chuyển văn bản thành giọng nói” → chọn Google → Cài đặt dữ liệu giọng nói → Tiếng Việt.</p><p><b>iPhone:</b> Cài đặt → Trợ năng → Nội dung được đọc → Giọng nói → Tiếng Việt.</p><p><b>Windows:</b> Cài đặt → Thời gian & ngôn ngữ → Giọng nói → Thêm giọng nói → Tiếng Việt.</p><p class="muted">Cài xong, đóng hẳn trình duyệt rồi mở lại app.</p>';
+function noViVoice(){
+  if(!synth){toast(NO_TTS);return true}
+  if(!synth.getVoices().length||viVoices().length)return false;
+  if(!$('.back'))modal('<h2>Máy chưa có giọng đọc tiếng Việt</h2>'+VI_HELP+'<button class="btn" data-close>Đã hiểu</button>');
+  return true;
+}
 function utter(text){
-  const u=new SpeechSynthesisUtterance(text),vs=synth.getVoices(),v=vs.find(v=>v.name===data.voice)||vs.find(v=>/^vi/i.test(v.lang));
+  const u=new SpeechSynthesisUtterance(text),vs=viVoices(),v=vs.find(v=>v.name===data.voice)||vs[0];
   u.rate=data.rate||1;u.lang=v?.lang||'vi-VN';if(v)u.voice=v;return L.u=u;
 }
 let saying='';
@@ -696,7 +761,7 @@ function readAloud(text,tag){
   if(!synth)return toast(NO_TTS);
   const stop=saying===tag;saying='';L.token++;synth.cancel();
   if(L.playing){L.playing=false;label()}
-  if(stop)return;
+  if(stop||noViVoice())return;
   saying=tag;const token=L.token,parts=split(text).filter(s=>/[\p{L}\p{N}]/u.test(s));
   const next=i=>{if(token!==L.token)return;if(i>=parts.length){saying='';return}const u=utter(parts[i]);u.onend=()=>next(i+1);synth.speak(u)};
   next(0);
@@ -705,8 +770,8 @@ function stopVoice(){saying='';L.token++;synth?.cancel()}
 function fillVoices(){
   const sel=$('#pvoice');if(!sel)return;
   if(!synth){sel.hidden=true;$('#vhint').textContent=NO_TTS;return}
-  const fill=()=>{const vs=[...synth.getVoices()].sort((a,b)=>/^vi/i.test(b.lang)-/^vi/i.test(a.lang));sel.replaceChildren(...vs.map(v=>new Option(`${v.name} (${v.lang})`,v.name,false,v.name===data.voice)));
-    if($('#vhint'))$('#vhint').textContent=vs.length&&!/^vi/i.test(vs[0].lang)?'Máy chưa có giọng tiếng Việt. Android: Cài đặt → Chuyển văn bản thành giọng nói → tải Tiếng Việt. iPhone: Cài đặt → Trợ năng → Nội dung được đọc → Giọng nói.':''};
+  const fill=()=>{const vs=viVoices(),none=!vs.length&&synth.getVoices().length;sel.hidden=!vs.length;sel.replaceChildren(...vs.map(v=>new Option(v.name,v.name,false,v.name===data.voice)));
+    if($('#vhint'))$('#vhint').innerHTML=none?'Máy chưa có giọng tiếng Việt.'+VI_HELP:'App chỉ đọc bằng giọng tiếng Việt.'};
   fill();synth.onvoiceschanged=fill;
 }
 
@@ -816,7 +881,7 @@ async function page(i){
 function closeReader(){if(!R)return;stopListen(false);stopVoice();R.ctl?.abort();R.destroy?.();R.el.remove();R=null;document.body.style.overflow='';show(view)}
 const label=()=>{const b=R?.el.querySelector('[data-act=rToggle]');if(b)b.textContent=L.playing?'⏸ Dừng':'▶ Tiếp'};
 function startListen(){
-  if(!synth)return toast(NO_TTS);
+  if(noViVoice())return page(R.i);
   L.on=L.playing=true;L.empty=0;L.until=0;
   const bar=R.el.querySelector('.listen');bar.hidden=false;R.el.querySelector('#rListen').textContent='Tắt nghe';
   bar.innerHTML=`<button class="btn line" data-act="rBack" aria-label="Câu trước">⏮</button><button class="btn" data-act="rToggle">⏸ Dừng</button><button class="btn line" data-act="rSkip" aria-label="Câu sau">⏭</button>
@@ -825,7 +890,6 @@ function startListen(){
   const[rate,sleep]=bar.querySelectorAll('select');
   rate.onchange=()=>{data.rate=+rate.value;save();if(L.playing)say(L.k)};
   sleep.onchange=()=>{L.until=+sleep.value?Date.now()+sleep.value*60000:0;if(L.until)toast(`Sẽ tự dừng sau ${sleep.value} phút`)};
-  const vs=synth.getVoices();if(vs.length&&!vs.some(v=>/^vi/i.test(v.lang)))toast('Máy chưa có giọng tiếng Việt, xem cách cài trong mục Cá nhân');
   navigator.wakeLock?.request('screen').then(w=>L.lock=w).catch(()=>{});
   page(R.i);
 }
@@ -952,7 +1016,7 @@ async function setAvatar(e){
 async function drawStatus(){
   const[ai,mcp]=await Promise.all([cap('sample'),cap('mcp')]),el=$('#status');if(!el)return;
   const row=(k,v)=>`<div class="item"><span class="grow">${k}</span><b>${v}</b></div>`;
-  el.innerHTML=row('Trợ lý MY AI',ai?'Sẵn sàng':'Cần claude.ai')+row('Đọc thẳng từ Google Drive',mcp?'Sẵn sàng':'Chưa có')+row('Đồng bộ giữa các máy',cloudState==='on'?'Đang bật':cloudState==='wait'?'Đang kết nối':'Chỉ lưu trên máy này')+row('Đọc thành tiếng',synth?'Có':'Trình duyệt chưa hỗ trợ');
+  el.innerHTML=row('Trợ lý MY AI',ai?'Sẵn sàng':window.claude?'Cần claude.ai':'Chưa nhập khóa Gemini')+row('Đọc thẳng từ Google Drive',mcp?'Sẵn sàng':'Chưa có')+row('Đồng bộ giữa các máy',cloudState==='on'?'Đang bật':cloudState==='wait'?'Đang kết nối':'Chỉ lưu trên máy này')+row('Đọc thành tiếng',synth?'Có':'Trình duyệt chưa hỗ trợ');
 }
 
 /* ===== Sự kiện ===== */

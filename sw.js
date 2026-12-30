@@ -1,4 +1,4 @@
-const C="myora-v1",CORE=["./","./index.html","./MYORA.html","./manifest.webmanifest","./icon-192.png","./icon-512.png"];
+const C="myora-v2",CORE=["./","./index.html","./MYORA.html","./manifest.webmanifest","./icon-192.png","./icon-512.png"];
 self.addEventListener("install",e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(CORE)))});
 self.addEventListener("activate",e=>e.waitUntil(clients.claim()));
 self.addEventListener("fetch",e=>{const r=e.request,u=new URL(r.url);
